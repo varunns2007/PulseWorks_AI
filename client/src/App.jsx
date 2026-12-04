@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import {
   Activity, BarChart3, Check, ChevronDown, CircleUserRound, LayoutDashboard,
-  LogOut, Menu, Paperclip, Plus, Search, Settings, Shield, Sparkles,
-  UploadCloud, X
+  LogOut, Menu, MoreHorizontal, Paperclip, Plus, Search, Settings, Shield,
+  Sparkles, UploadCloud, X
 } from "lucide-react";
 import axios from "axios";
 import "./App.css";
 
 const api = axios.create({ baseURL: "http://localhost:5000" });
+const todayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "2-digit", year: "numeric" }).format(new Date()).toUpperCase();
 const seedTasks = [
   { id: "1", title: "Update landing page", description: "Refresh the product landing page with the latest campaign messaging and improve the conversion flow.", status: "To do", priority: "Medium", dueDate: "2026-12-05", attachments: [] },
   { id: "2", title: "Design system audit", description: "Audit components and document inconsistencies across the dashboard. Consolidate repeated patterns into the shared library.", status: "Doing", priority: "High", dueDate: "2026-12-08", attachments: [] },
@@ -100,7 +101,25 @@ function AppLayout({ children }) {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const searchRef = useRef(null);
   const user = JSON.parse(localStorage.getItem("pulseworks_user") || '{"name":"Alex Morgan","role":"member"}');
+
+  useEffect(() => {
+    function handleShortcut(event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+      if (event.key === "Escape") {
+        setNotificationsOpen(false);
+        setProfileOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   function logout() {
     api.post("/api/v1/auth/logout", {}, { headers: authHeaders() }).catch(() => {});
@@ -121,14 +140,20 @@ function AppLayout({ children }) {
         <div className="brand"><span className="brand-mark">P</span><span>PulseWorks</span></div>
         <div className="global-search">
           <Search size={17} />
-          <input value={search} onChange={handleSearch} placeholder="Search tasks, docs, people..." />
+          <input ref={searchRef} value={search} onChange={handleSearch} placeholder="Search tasks, docs, people..." />
           <span>⌘ K</span>
         </div>
         <div className="profile-area">
-          <button className="icon-button" aria-label="Notifications"><Activity size={17} /></button>
-          <div className="profile-avatar">{user.name?.slice(0, 1)?.toUpperCase() || "A"}<i /></div>
-          <div className="profile-copy"><strong>{user.name || "Alex Morgan"}</strong><small>{user.role || "member"}</small></div>
-          <ChevronDown size={16} />
+          <div className="popover-anchor">
+            <button className={`icon-button ${notificationsOpen ? "selected" : ""}`} aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => { setNotificationsOpen(!notificationsOpen); setProfileOpen(false); }}><Activity size={17} /><i className="notification-dot" /></button>
+            {notificationsOpen && <div className="header-popover notification-popover"><strong>You're all caught up</strong><p>New task updates will show up here.</p><span>Last checked just now</span></div>}
+          </div>
+          <button className="profile-trigger" aria-expanded={profileOpen} onClick={() => { setProfileOpen(!profileOpen); setNotificationsOpen(false); }}>
+            <div className="profile-avatar">{user.name?.slice(0, 1)?.toUpperCase() || "A"}<i /></div>
+            <div className="profile-copy"><strong>{user.name || "Alex Morgan"}</strong><small>{user.role || "member"}</small></div>
+            <ChevronDown size={15} />
+          </button>
+          {profileOpen && <div className="header-popover profile-popover"><strong>{user.name || "Alex Morgan"}</strong><span>{user.email || "Workspace member"}</span><button onClick={logout}><LogOut size={14} />Sign out</button></div>}
         </div>
       </header>
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
@@ -140,7 +165,7 @@ function AppLayout({ children }) {
         </nav>
         <button className="nav-item logout" onClick={logout}><LogOut size={18} />Log out</button>
       </aside>
-      <main className="workspace">{children}</main>
+      <main className="workspace">{isValidElement(children) && children.type === TasksPage ? cloneElement(children, { search }) : children}</main>
     </div>
   );
 }
@@ -160,14 +185,22 @@ function formatDate(date) {
   return `Due ${parsed.toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}`;
 }
 
-function TaskCard({ task, onOpen }) {
+function TaskCard({ task, onOpen, onStatusChange, onDelete }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <article className="task-card" onClick={() => onOpen(task.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(task.id)}>
+    <article className="task-card" onClick={() => onOpen(task.id || task._id)} tabIndex={0} onKeyDown={(e) => e.target === e.currentTarget && e.key === "Enter" && onOpen(task.id || task._id)}>
       <div className="card-top">
         <span className={`status-badge ${statusClass(task.status)} ${task.status === "Done" ? "check-status" : ""}`}>
           {task.status === "Done" && <Check size={11} />} {task.status}
         </span>
-        <button className="card-menu" onClick={(e) => e.stopPropagation()} aria-label="Task menu">•••</button>
+        <div className="card-menu-wrap">
+          <button className="card-menu" onClick={(e) => { e.stopPropagation(); setMenuOpen(!menuOpen); }} aria-label="Task menu" aria-expanded={menuOpen}><MoreHorizontal size={18} /></button>
+          {menuOpen && <div className="task-menu" onClick={(e) => e.stopPropagation()}>
+            <span>Move to</span>
+            {["To do", "Doing", "Done"].filter((status) => status !== task.status).map((status) => <button key={status} onClick={() => { onStatusChange(task, status); setMenuOpen(false); }}>{status}</button>)}
+            <button className="delete-task-action" onClick={() => { onDelete(task); setMenuOpen(false); }}>Delete task</button>
+          </div>}
+        </div>
       </div>
       <h3 title={task.title}>{task.title}</h3>
       <p>{task.description || "No description added yet."}</p>
@@ -179,7 +212,7 @@ function TaskCard({ task, onOpen }) {
   );
 }
 
-function TasksPage() {
+function TasksPage({ search = "" }) {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState(seedTasks);
   const [filter, setFilter] = useState("All");
@@ -191,7 +224,35 @@ function TasksPage() {
       .catch(() => {});
   }, []);
 
-  const filtered = filter === "All" ? tasks : tasks.filter((task) => task.status === filter);
+  const query = search.trim().toLowerCase();
+  const filtered = tasks.filter((task) => {
+    const matchesStatus = filter === "All" || task.status === filter;
+    const matchesSearch = !query || `${task.title} ${task.description} ${task.priority} ${task.status}`.toLowerCase().includes(query);
+    return matchesStatus && matchesSearch;
+  });
+
+  async function updateStatus(task, status) {
+    const taskId = task.id || task._id;
+    try {
+      await api.patch(`/api/v1/tasks/${taskId}`, { status }, { headers: authHeaders() });
+      setTasks((current) => current.map((item) => (item.id || item._id) === taskId ? { ...item, status } : item));
+    } catch (error) {
+      if (!error.response) setTasks((current) => current.map((item) => (item.id || item._id) === taskId ? { ...item, status } : item));
+      else alert(error.response.data.message || "Unable to update task");
+    }
+  }
+
+  async function deleteTask(task) {
+    if (!window.confirm(`Delete "${task.title}"? This can't be undone.`)) return;
+    const taskId = task.id || task._id;
+    try {
+      await api.delete(`/api/v1/tasks/${taskId}`, { headers: authHeaders() });
+      setTasks((current) => current.filter((item) => (item.id || item._id) !== taskId));
+    } catch (error) {
+      if (!error.response) setTasks((current) => current.filter((item) => (item.id || item._id) !== taskId));
+      else alert(error.response.data.message || "Unable to delete task");
+    }
+  }
 
   async function saveTask(payload) {
     try {
@@ -207,9 +268,17 @@ function TasksPage() {
     <div className="tasks-layout">
       <section className="tasks-main">
         <div className="page-heading">
-          <div><p className="eyebrow">Workspace</p><h1>Tasks</h1></div>
-          <button className="primary-button" onClick={() => setModalOpen(true)}><Plus size={17} />New Task</button>
+          <div><p className="eyebrow">{todayLabel} <span className="live-indicator">LIVE WORKSPACE</span></p><h1>Your work, in rhythm.</h1><p className="page-subtitle">A focused space to keep your team moving forward.</p></div>
+          <button className="primary-button" onClick={() => setModalOpen(true)}><Plus size={17} />Create task</button>
         </div>
+        <div className="overview-strip">
+          <div className="overview-item"><span className="overview-icon blue"><LayoutDashboard size={16} /></span><div><small>Active tasks</small><strong>{tasks.filter((task) => task.status !== "Done").length.toString().padStart(2, "0")}</strong></div></div>
+          <div className="overview-divider" />
+          <div className="overview-item"><span className="overview-icon amber"><Activity size={16} /></span><div><small>In progress</small><strong>{tasks.filter((task) => task.status === "Doing").length.toString().padStart(2, "0")}</strong></div></div>
+          <div className="overview-divider" />
+          <div className="overview-item"><span className="overview-icon green"><Check size={16} /></span><div><small>Completed</small><strong>{tasks.filter((task) => task.status === "Done").length.toString().padStart(2, "0")}</strong></div></div>
+        </div>
+        <div className="section-heading"><div><h2>Tasks</h2><span>Keep the momentum going.</span></div><button className="sort-button" onClick={() => setFilter("All")}><span className="sort-dot" />All tasks<ChevronDown size={14} /></button></div>
         <div className="filter-row">
           {["All", "To do", "Doing", "Done"].map((item) => (
             <button key={item} className={filter === item ? "active" : ""} onClick={() => setFilter(item)}>
@@ -218,8 +287,8 @@ function TasksPage() {
           ))}
         </div>
         <div className="task-grid">
-          {filtered.map((task) => <TaskCard key={task.id || task._id} task={task} onOpen={(id) => navigate(`/tasks/${id}`)} />)}
-          {filtered.length === 0 && <div className="empty-state"><Check size={22} /><h3>No tasks here</h3><p>Create a task or choose another filter.</p></div>}
+          {filtered.map((task) => <TaskCard key={task.id || task._id} task={task} onOpen={(id) => navigate(`/tasks/${id}`)} onStatusChange={updateStatus} onDelete={deleteTask} />)}
+          {filtered.length === 0 && <div className="empty-state"><div className="empty-icon"><Check size={21} /></div><h3>{query ? "No matching tasks" : "A clean slate."}</h3><p>{query ? `Nothing matched “${search}”. Try another search.` : "Create your first task and give the team a clear next step."}</p>{!query && <button className="primary-button" onClick={() => setModalOpen(true)}><Plus size={16} />Create your first task</button>}</div>}
         </div>
       </section>
       <aside className="activity-panel">
